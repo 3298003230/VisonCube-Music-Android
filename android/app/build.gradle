@@ -145,12 +145,12 @@ android {
                 keyPassword MYAPP_UPLOAD_KEY_PASSWORD
                 releaseSigningConfigured = true
             } else {
-                def signingDirectory = System.getenv('VISONCUBE_MUSIC_SIGNING_DIR') ?: 'D:/Compilationenvironment/VisonCube-Music-Signing'
-                def keystorePropertiesFile = new File(signingDirectory, 'keystore.properties')
+                def signingDirectory = System.getenv('VISONCUBE_MUSIC_SIGNING_DIR')?.trim()
+                def keystorePropertiesFile = signingDirectory ? new File(signingDirectory, 'keystore.properties') : null
                 releaseSigningConfigPath = keystorePropertiesFile
-                if (keystorePropertiesFile.isFile()) {
+                if (keystorePropertiesFile?.isFile()) {
                     def keystoreProperties = new Properties()
-                    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+                    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 
                     storeFile file(keystoreProperties['storeFile'])
                     storePassword keystoreProperties['storePassword']
@@ -178,7 +178,8 @@ android {
             if (releaseSigningConfigured) {
                 signingConfig signingConfigs.release
             } else if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
-                throw new GradleException("Release signing configuration not found: ${releaseSigningConfigPath}")
+                throw new GradleException(releaseSigningConfigPath ? "Release signing configuration not found: ${releaseSigningConfigPath}" :
+                        'Set VISONCUBE_MUSIC_SIGNING_DIR to the directory containing the original keystore.properties.')
             }
         }
     }
