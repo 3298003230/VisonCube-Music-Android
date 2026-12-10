@@ -57,7 +57,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
       { action: 'add', label: t('add_to') },
       { action: 'copyName', label: t('copy_name') },
       { action: 'musicSourceDetail', label: t('music_source_detail') },
-      { action: 'clearUrlCache', label: t('clear_music_url_cache') },
+      { action: 'clearUrlCache', label: t('list_remove_cache') },
       { action: 'dislike', label: t('dislike'), disabled: isDislikeMusic },
     ] as const
   }, [t, isDislikeMusic])

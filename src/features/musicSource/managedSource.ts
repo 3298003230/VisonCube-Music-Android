@@ -1,12 +1,13 @@
 import { getCurrentSession } from '@/features/auth/authState'
-import { getUserApiList, removeManagedUserApi, upsertManagedUserApi } from '@/utils/data'
-import { existsFile, hash, mkdir, moveFile, readFile, unlink, writeFile } from '@/utils/fs'
-import { MANAGED_USER_API_ID, MUSIC_SOURCE_MANIFEST_URL, MUSIC_SOURCE_REQUEST_TIMEOUT_MS } from './config'
-import type { ManagedSourceStatus, MusicSourceManifest } from './models'
+import { getUserApiList, removeManagedUserApis, upsertManagedUserApis } from '@/utils/data'
+import { existsFile, hash, mkdir, moveFile, readDir, readFile, unlink, writeFile } from '@/utils/fs'
+import { getManagedUserApiId, isManagedUserApiId, MANAGED_USER_API_ID, MUSIC_SOURCE_MAX_SIZE, MUSIC_SOURCE_MANIFEST_URL, MUSIC_SOURCE_REQUEST_TIMEOUT_MS } from './config'
+import type { ManagedSourceScript, ManagedSourceStatus, MusicSourceManifest } from './models'
+import { managedSourcePaths, getManagedSourcePaths } from './storage'
 import { setUserApiList } from '@/core/userApi'
-import { managedSourcePaths } from './storage'
 
-const { sourceDir, manifestPath, sourcePath, sourceTempPath } = managedSourcePaths
+type MusicSourceBundleManifest = MusicSourceManifest & { sources?: MusicSourceManifest[], user_id?: number }
+type CachedManifest = MusicSourceManifest & { user_id?: number }
 
 let status: ManagedSourceStatus = { phase: 'idle' }
 const listeners = new Set<(status: ManagedSourceStatus) => void>()
@@ -29,12 +30,19 @@ const requireSession = () => {
 }
 
 const ensureSourceDir = async() => {
-  if (!await existsFile(sourceDir)) await mkdir(sourceDir)
+  if (!await existsFile(managedSourcePaths.sourceDir)) await mkdir(managedSourcePaths.sourceDir)
+  if (!await existsFile(managedSourcePaths.sourcesDir)) await mkdir(managedSourcePaths.sourcesDir)
 }
 
-const replaceFile = async(fromPath: string, toPath: string) => {
-  if (await existsFile(toPath)) await unlink(toPath)
-  await moveFile(fromPath, toPath)
+const removePath = async(path: string) => {
+  if (!await existsFile(path)) return
+  try {
+    const children = await readDir(path)
+    for (const child of children) await removePath(child.path)
+  } catch {
+    // The path is a file and can be removed directly.
+  }
+  await unlink(path)
 }
 
 const request = async<T>(url: string, token: string, accept: string) => {
@@ -42,10 +50,7 @@ const request = async<T>(url: string, token: string, accept: string) => {
   const timeout = setTimeout(() => { controller.abort() }, MUSIC_SOURCE_REQUEST_TIMEOUT_MS)
   try {
     const response = await fetch(url, {
-      headers: {
-        Accept: accept,
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { Accept: accept, Authorization: `Bearer ${token}` },
       signal: controller.signal,
     })
     if (!response.ok) {
@@ -67,57 +72,119 @@ const request = async<T>(url: string, token: string, accept: string) => {
   }
 }
 
-const requestManifest = async(token: string): Promise<MusicSourceManifest> => {
-  const raw = await request<string>(MUSIC_SOURCE_MANIFEST_URL, token, 'application/json')
-  const manifest = JSON.parse(raw) as Partial<MusicSourceManifest>
-  if (manifest.schema_version !== 1 || !manifest.source_id || !manifest.content_url || !manifest.sha256 || !manifest.max_size) {
-    throw new Error('服务器返回的音源清单无效')
+const validateEntry = (manifest: MusicSourceManifest) => {
+  if (manifest.schema_version !== 1 || !manifest.source_id || !manifest.name || !manifest.version || !manifest.sha256) throw new Error('服务器返回的音源清单无效')
+  if (!Number.isSafeInteger(manifest.revision) || manifest.revision < 0) throw new Error('音源版本号无效')
+  if (!Number.isSafeInteger(manifest.order) || (manifest.order ?? 0) < 1) throw new Error('音源排序无效')
+  if (!Number.isInteger(manifest.max_size) || manifest.max_size <= 0 || manifest.max_size > MUSIC_SOURCE_MAX_SIZE) throw new Error('音源大小限制无效')
+  if (!/^[a-f\d]{64}$/i.test(manifest.sha256)) throw new Error('音源校验值无效')
+  if (!/^https:\/\//i.test(manifest.content_url)) throw new Error('音源地址必须使用 HTTPS')
+}
+
+const getEntries = (manifest: MusicSourceBundleManifest) => {
+  if (manifest.schema_version !== 1) throw new Error('服务器返回的音源清单无效')
+  const sources = manifest.sources ?? [manifest]
+  if (!Array.isArray(sources) || !sources.length) throw new Error('音源清单至少需要一个源')
+  const entries = sources.map((entry: MusicSourceManifest, index) => ({ ...entry, order: entry.order ?? index + 1 }))
+  const ids = new Set<string>()
+  const apiIds = new Set<string>()
+  const orders = new Set<number>()
+  for (const entry of entries) {
+    validateEntry(entry)
+    const id = entry.source_id.toLowerCase()
+    const apiId = getManagedUserApiId(entry.source_id, entry.order).toLowerCase()
+    if (ids.has(id) || apiIds.has(apiId)) throw new Error('音源清单包含重复的源 ID')
+    if (orders.has(entry.order)) throw new Error('音源清单包含重复的排序')
+    ids.add(id)
+    apiIds.add(apiId)
+    orders.add(entry.order)
   }
-  return manifest as MusicSourceManifest
+  return entries.sort((a, b) => a.order - b.order)
 }
 
 const isScript = (script: string) => /^\/\*[\S|\s]+?\*\//.test(script)
 
-const saveCache = async(userId: number, manifest: MusicSourceManifest, script: string) => {
-  if (!isScript(script)) throw new Error('服务器返回的音源文件格式无效')
-  if (script.length > manifest.max_size) throw new Error('音源文件超过大小限制')
+const requestManifest = async(token: string): Promise<MusicSourceBundleManifest> => {
+  const raw = await request<string>(MUSIC_SOURCE_MANIFEST_URL, token, 'application/json')
+  return JSON.parse(raw) as MusicSourceBundleManifest
+}
 
+const writeBundleCache = async(userId: number, manifest: MusicSourceBundleManifest, scripts: Array<{ entry: MusicSourceManifest, script: string }>) => {
   await ensureSourceDir()
-  await writeFile(sourceTempPath, script, 'utf8')
-  const actualHash = (await hash(sourceTempPath, 'sha256')).toUpperCase()
-  if (actualHash != manifest.sha256.toUpperCase()) {
-    await unlink(sourceTempPath).catch(() => {})
-    throw new Error('音源文件校验失败')
-  }
-
-  await replaceFile(sourceTempPath, sourcePath)
-  await writeFile(manifestPath, JSON.stringify({ ...manifest, user_id: userId }), 'utf8')
-}
-
-const loadCache = async(userId: number) => {
-  if (!await existsFile(manifestPath) || !await existsFile(sourcePath)) return null
+  const stagingDir = `${managedSourcePaths.sourceDir}/staging-${Date.now()}`
+  const stagingSourcesDir = `${stagingDir}/sources`
+  const previousSourcesDir = `${managedSourcePaths.sourcesDir}.previous`
+  const previousBundlePath = `${managedSourcePaths.bundlePath}.previous`
+  let previousSourcesMoved = false
+  let previousBundleMoved = false
+  await mkdir(stagingDir)
+  await mkdir(stagingSourcesDir)
   try {
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as MusicSourceManifest & { user_id?: number }
-    if (manifest.user_id !== userId || !manifest.sha256 || !manifest.source_id) return null
-    const script = await readFile(sourcePath, 'utf8')
-    const actualHash = (await hash(sourcePath, 'sha256')).toUpperCase()
-    if (actualHash != manifest.sha256.toUpperCase() || !isScript(script)) return null
-    return { manifest, script }
-  } catch {
-    return null
+    for (const { entry, script } of scripts) {
+      if (!isScript(script)) throw new Error(`音源「${entry.name}」文件格式无效`)
+      if (script.length > entry.max_size) throw new Error(`音源「${entry.name}」超过大小限制`)
+      const sourceId = getManagedUserApiId(entry.source_id, entry.order)
+      const entryDir = `${stagingSourcesDir}/${sourceId}`
+      await mkdir(entryDir)
+      const scriptPath = `${entryDir}/source.js`
+      await writeFile(scriptPath, script, 'utf8')
+      const actualHash = (await hash(scriptPath, 'sha256')).toUpperCase()
+      if (actualHash != entry.sha256.toUpperCase()) throw new Error(`音源「${entry.name}」校验失败`)
+      await writeFile(`${entryDir}/manifest.json`, JSON.stringify({ ...entry, user_id: userId }), 'utf8')
+    }
+    await writeFile(`${stagingDir}/bundle.json`, JSON.stringify({ ...manifest, sources: scripts.map(item => item.entry), user_id: userId }), 'utf8')
+    await removePath(previousSourcesDir)
+    if (await existsFile(managedSourcePaths.sourcesDir)) {
+      await moveFile(managedSourcePaths.sourcesDir, previousSourcesDir)
+      previousSourcesMoved = true
+    }
+    await moveFile(stagingSourcesDir, managedSourcePaths.sourcesDir)
+    await removePath(previousBundlePath)
+    if (await existsFile(managedSourcePaths.bundlePath)) {
+      await moveFile(managedSourcePaths.bundlePath, previousBundlePath)
+      previousBundleMoved = true
+    }
+    await moveFile(`${stagingDir}/bundle.json`, managedSourcePaths.bundlePath)
+    await removePath(previousBundlePath)
+    await removePath(previousSourcesDir)
+    await Promise.all([
+      removePath(managedSourcePaths.manifestPath),
+      removePath(managedSourcePaths.sourcePath),
+      removePath(managedSourcePaths.sourceTempPath),
+    ])
+  } catch (error) {
+    await removePath(stagingDir)
+    if (previousSourcesMoved && !await existsFile(managedSourcePaths.sourcesDir)) await moveFile(previousSourcesDir, managedSourcePaths.sourcesDir).catch(() => {})
+    if (previousBundleMoved && !await existsFile(managedSourcePaths.bundlePath)) await moveFile(previousBundlePath, managedSourcePaths.bundlePath).catch(() => {})
+    throw error
   }
+  await removePath(stagingDir)
 }
 
-export const hydrateManagedSource = async() => {
-  const session = getCurrentSession()
-  if (!session) return false
-  const cached = await loadCache(session.user.id)
-  if (!cached) {
-    await removeManagedUserApi()
-    return false
+const readBundleCache = async(userId: number) => {
+  const manifest = JSON.parse(await readFile(managedSourcePaths.bundlePath, 'utf8')) as MusicSourceBundleManifest & { user_id?: number }
+  if (manifest.user_id !== userId) throw new Error('managed source belongs to another user')
+  const entries = getEntries(manifest)
+  const scripts: Array<{ entry: MusicSourceManifest, script: string }> = []
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]
+    const sourceId = getManagedUserApiId(entry.source_id, entry.order ?? index + 1)
+    const paths = getManagedSourcePaths(sourceId)
+    const cachedManifest = JSON.parse(await readFile(paths.manifestPath, 'utf8')) as CachedManifest
+    const script = await readFile(paths.sourcePath, 'utf8')
+    if (cachedManifest.user_id !== userId || cachedManifest.sha256.toUpperCase() !== entry.sha256.toUpperCase() || !isScript(script) || (await hash(paths.sourcePath, 'sha256')).toUpperCase() !== entry.sha256.toUpperCase()) throw new Error('cached source checksum mismatch')
+    scripts.push({ entry, script })
   }
-  await upsertManagedUserApi(cached.script, cached.manifest)
-  return true
+  return scripts
+}
+
+const readLegacyCache = async(userId: number) => {
+  const manifest = JSON.parse(await readFile(managedSourcePaths.manifestPath, 'utf8')) as CachedManifest
+  if (manifest.user_id !== userId) throw new Error('managed source belongs to another user')
+  const script = await readFile(managedSourcePaths.sourcePath, 'utf8')
+  validateEntry({ ...manifest, order: 1 })
+  if (!isScript(script) || (await hash(managedSourcePaths.sourcePath, 'sha256')).toUpperCase() !== manifest.sha256.toUpperCase()) throw new Error('cached source checksum mismatch')
+  return [{ entry: { ...manifest, order: 1 }, script }]
 }
 
 export const updateManagedSource = async() => {
@@ -125,9 +192,17 @@ export const updateManagedSource = async() => {
   setStatus({ phase: 'updating' })
   try {
     const manifest = await requestManifest(session.token)
-    const script = await request<string>(manifest.content_url, session.token, 'application/javascript')
-    await saveCache(session.user.id, manifest, script)
-    await upsertManagedUserApi(script, manifest)
+    const entries = getEntries(manifest)
+    const scripts: ManagedSourceScript[] = []
+    for (const entry of entries) scripts.push({ source_id: entry.source_id, script: await request<string>(entry.content_url, session.token, 'application/javascript') })
+    const scriptMap = new Map(scripts.map(item => [item.source_id, item.script]))
+    const cachedScripts = entries.map(entry => {
+      const script = scriptMap.get(entry.source_id)
+      if (script == null) throw new Error(`音源「${entry.name}」下载内容缺失`)
+      return { entry, script }
+    })
+    await writeBundleCache(session.user.id, manifest, cachedScripts)
+    await upsertManagedUserApis(cachedScripts.map(({ entry, script }) => ({ id: getManagedUserApiId(entry.source_id, entry.order), script, manifest: entry })))
     setUserApiList(await getUserApiList())
     setStatus({ phase: 'ready', manifest })
     return manifest
@@ -138,5 +213,50 @@ export const updateManagedSource = async() => {
   }
 }
 
+export const hydrateManagedSource = async() => {
+  const session = getCurrentSession()
+  if (!session) return false
+  try {
+    const scripts = await (await existsFile(managedSourcePaths.bundlePath) ? readBundleCache(session.user.id) : readLegacyCache(session.user.id))
+    await upsertManagedUserApis(scripts.map(({ entry, script }) => ({ id: getManagedUserApiId(entry.source_id, entry.order), script, manifest: entry })))
+    return true
+  } catch {
+    await removeManagedUserApis()
+    return false
+  }
+}
+
+export const removeManagedSource = async(ids?: string[]) => {
+  if (!ids?.length) {
+    await removePath(managedSourcePaths.sourceDir)
+    await removeManagedUserApis()
+    setUserApiList(await getUserApiList())
+    return
+  }
+  try {
+    const manifest = JSON.parse(await readFile(managedSourcePaths.bundlePath, 'utf8')) as MusicSourceBundleManifest & { user_id?: number }
+    const entries = getEntries(manifest)
+    const removed = new Set(ids.filter(isManagedUserApiId))
+    const remaining = entries.filter((entry, index) => !removed.has(getManagedUserApiId(entry.source_id, entry.order ?? index + 1)))
+    if (!remaining.length) {
+      await removeManagedSource()
+      return
+    }
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index]
+      const entryId = getManagedUserApiId(entry.source_id, entry.order ?? index + 1)
+      if (removed.has(entryId)) await removePath(getManagedSourcePaths(entryId).sourceDir)
+    }
+    const first = remaining[0]
+    await writeFile(`${managedSourcePaths.sourceDir}/bundle.tmp`, JSON.stringify({ ...first, sources: remaining, user_id: manifest.user_id }), 'utf8')
+    await removePath(managedSourcePaths.bundlePath)
+    await moveFile(`${managedSourcePaths.sourceDir}/bundle.tmp`, managedSourcePaths.bundlePath)
+    await removeManagedUserApis([...removed])
+    setUserApiList(await getUserApiList())
+  } catch {
+    await removeManagedSource()
+  }
+}
+
 export { MANAGED_USER_API_ID }
-export { clearManagedSourceCache, removeManagedSource } from './storage'
+export { clearManagedSourceCache } from './storage'

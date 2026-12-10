@@ -7,7 +7,10 @@ import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import { useI18n } from '@/lang'
 import { setApiSource } from '@/core/apiSource'
-import { MANAGED_USER_API_ID, getManagedSourceStatus, subscribeManagedSourceStatus, updateManagedSource } from '@/features/musicSource/managedSource'
+import { getManagedSourceStatus, subscribeManagedSourceStatus, updateManagedSource } from '@/features/musicSource/managedSource'
+import { getManagedUserApiId, isManagedUserApiId } from '@/config/constant'
+import settingState from '@/store/setting/state'
+import { state as userApiState } from '@/store/userApi'
 
 export default memo(() => {
   const t = useI18n()
@@ -18,8 +21,13 @@ export default memo(() => {
   const handleUpdate = async() => {
     setActionError('')
     try {
-      await updateManagedSource()
-      const initialized = await setApiSource(MANAGED_USER_API_ID)
+      const manifest = await updateManagedSource()
+      const { list } = userApiState
+      const selectedId = settingState.setting['common.apiSource']
+      const activeId = isManagedUserApiId(selectedId) && list.some(api => api.id == selectedId)
+        ? selectedId
+        : list.find(api => isManagedUserApiId(api.id))?.id ?? getManagedUserApiId(manifest.source_id, manifest.order)
+      const initialized = await setApiSource(activeId)
       if (!initialized) throw new Error(t('setting_basic_source_update_failed'))
     } catch (error) {
       // The source module keeps the last known-good source when an update fails.

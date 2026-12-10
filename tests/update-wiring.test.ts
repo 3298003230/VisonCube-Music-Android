@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 const readSource = (path: string) => readFile(new URL(path, import.meta.url), 'utf8')
 
@@ -45,6 +46,34 @@ void test('both Music protocols and the per-song URL cache clear entry remain wi
   assert.match(launcher, /android:scaleX="0\.82"/)
   assert.match(launcher, /android:scaleY="0\.82"/)
   assert.doesNotMatch(launcher, /android:translate[XY]=/)
+})
+
+const loadKugouSource = async(path: string, context: Record<string, unknown>) => {
+  const source = (await readSource(path)).replace(/^import .*?\r?\n/gm, '').replace(/^export default /m, 'const module = ')
+  return runInNewContext(source + '\nmodule', context)
+}
+
+void test('Kugou keeps grouped tracks and the page number of each playlist fallback', async() => {
+  const search = await loadKugouSource('../src/utils/musicSdk/kg/musicSearch.js', {})
+  const primary = { Audioid: '1', FileHash: 'a' }
+  const child = { Audioid: '2', FileHash: 'b' }
+  search.filterData = (item: typeof primary) => item.Audioid
+  assert.deepEqual(Array.from(search.handleResult([{ ...primary, Grp: [primary, child, child] }])), ['1', '2'])
+
+  const playlist = await loadKugouSource('../src/utils/musicSdk/kg/songList.js', {
+    signatureParams: () => 'offline-fixture',
+  })
+  playlist.getSongListDetailByGlobalSpecialId = async() => { throw new Error('fixture upstream failure') }
+  const requests: Array<[number, number]> = []
+  playlist.createHttp = async(input: string) => {
+    const params = new URL(input).searchParams
+    const page = Number(params.get('page'))
+    const limit = Number(params.get('pagesize'))
+    requests.push([page, limit])
+    return { info: [page] }
+  }
+  assert.deepEqual(Array.from(await playlist.createGetListDetail2Task('test-list', 650)), [1, 2, 3])
+  assert.deepEqual(requests, [[1, 300], [2, 300], [3, 300]])
 })
 
 void test('stable upstream playlist, lyric and source fixes remain wired', async() => {

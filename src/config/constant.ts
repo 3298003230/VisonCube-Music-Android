@@ -81,7 +81,16 @@ export const storageDataPrefix = {
 
 export const MANAGED_USER_API_ID = 'managed_user_api'
 
-export const isUserApiSource = (apiId: string) => apiId == MANAGED_USER_API_ID || /^user_api/.test(apiId)
+const sanitizeManagedSourceId = (sourceId: string) => sourceId.replace(/[^a-zA-Z0-9_-]/g, '_')
+
+export const getManagedUserApiId = (sourceId: string, order: number = 1) => {
+  if (order <= 1) return MANAGED_USER_API_ID
+  return `${MANAGED_USER_API_ID}_${sanitizeManagedSourceId(sourceId)}`
+}
+
+export const isManagedUserApiId = (apiId: string) => apiId == MANAGED_USER_API_ID || apiId.startsWith(`${MANAGED_USER_API_ID}_`)
+
+export const isUserApiSource = (apiId: string) => isManagedUserApiId(apiId) || /^user_api/.test(apiId)
 
 // v0.x.x 版本的 data keys
 export const storageDataPrefixOld = {
