@@ -1,4 +1,10 @@
+import { Platform } from 'react-native'
 import { createStyle } from '@/utils/tools'
+
+const serifFont = Platform.select({
+  ios: 'Georgia',
+  default: 'serif',
+})
 
 export const styles = createStyle({
   root: { flex: 1 },
@@ -14,30 +20,58 @@ export const styles = createStyle({
     alignSelf: 'center',
   },
   brand: { alignItems: 'center', marginBottom: 28 },
-  brandMark: {
-    width: 58,
-    height: 58,
-    borderRadius: 20,
+  wordmark: {
+    fontFamily: serifFont,
+    letterSpacing: 1.2,
+  },
+  wordmarkMain: {
+    fontFamily: serifFont,
+    fontWeight: '400',
+  },
+  wordmarkAccent: {
+    fontFamily: serifFont,
+    fontWeight: '600',
+    fontStyle: 'italic',
+  },
+  wordmarkSub: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
+    gap: 10,
+    marginTop: 6,
+  },
+  wordmarkRule: {
+    width: 22,
+    height: 1,
+  },
+  wordmarkMusic: {
+    fontFamily: serifFont,
+    letterSpacing: 4.5,
+    paddingLeft: 4.5,
   },
   title: { fontWeight: '700', letterSpacing: 0.2 },
-  subtitle: { marginTop: 8, textAlign: 'center', lineHeight: 21 },
+  subtitle: { marginTop: 10, textAlign: 'center', lineHeight: 20 },
   form: { gap: 14 },
   field: { gap: 7 },
-  fieldLabel: { fontWeight: '600' },
+  fieldLabel: { fontWeight: '600', paddingLeft: 2 },
   inputShell: {
-    minHeight: 50,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
-    borderRadius: 14,
-    justifyContent: 'center',
+    borderRadius: 12,
     paddingHorizontal: 14,
   },
   input: { height: 42, paddingHorizontal: 0 },
+  passwordToggle: {
+    paddingLeft: 10,
+    paddingVertical: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   primaryButton: {
-    minHeight: 50,
-    borderRadius: 14,
+    minHeight: 48,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
@@ -46,14 +80,14 @@ export const styles = createStyle({
   codeRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   codeField: { flex: 1 },
   codeButton: {
-    minHeight: 50,
+    minHeight: 48,
     paddingHorizontal: 15,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   error: { borderRadius: 12, paddingHorizontal: 13, paddingVertical: 10, lineHeight: 19 },
   linkRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 8 },
   link: { fontWeight: '600' },
-  bindingNotice: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, lineHeight: 20 },
+  bindingNotice: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, lineHeight: 20 },
 })

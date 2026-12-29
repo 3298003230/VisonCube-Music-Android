@@ -72,7 +72,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       { action: 'toggleSource', label: t('toggle_source') },
       { action: 'copyName', label: t('copy_name') },
       { action: 'musicSourceDetail', disabled: musicInfo.source == 'local', label: t('music_source_detail') },
-      { action: 'clearUrlCache', disabled: musicInfo.source == 'local', label: t('clear_music_url_cache') },
+      { action: 'clearUrlCache', disabled: musicInfo.source == 'local', label: t('list_remove_cache') },
       // { action: 'musicSearch', label: t('music_search') },
       { action: 'dislike', disabled: hasDislike(musicInfo), label: t('dislike') },
       { action: 'remove', label: t('delete') },

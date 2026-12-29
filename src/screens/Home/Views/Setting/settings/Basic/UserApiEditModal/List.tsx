@@ -13,7 +13,8 @@ import { Icon } from '@/components/common/Icon'
 import settingState from '@/store/setting/state'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
 import { setApiSource } from '@/core/apiSource'
-import { MANAGED_USER_API_ID, removeManagedSource } from '@/features/musicSource/managedSource'
+import { isManagedUserApiId } from '@/config/constant'
+import { removeManagedSource } from '@/features/musicSource/managedSource'
 
 const formatVersionName = (version: string) => {
   return /^\d/.test(version) ? `v${version}` : version
@@ -88,10 +89,13 @@ export default () => {
       bgClose: false,
     })
     if (!confirm) return
-    const removeSource = id == MANAGED_USER_API_ID ? removeManagedSource() : removeUserApi([id])
+    const removeSource = isManagedUserApiId(id) ? removeManagedSource([id]) : removeUserApi([id])
     void removeSource.finally(() => {
       if (settingState.setting['common.apiSource'] == id) {
-        let backApiId = apiSourceInfo.find(api => !api.disabled)?.id
+        let backApiId = isManagedUserApiId(id)
+          ? userApiState.list.find(api => api.id != id && isManagedUserApiId(api.id))?.id
+          : undefined
+        if (!backApiId) backApiId = apiSourceInfo.find(api => !api.disabled)?.id
         if (!backApiId) backApiId = userApiState.list[0]?.id
         void setApiSource(backApiId ?? '')
       }

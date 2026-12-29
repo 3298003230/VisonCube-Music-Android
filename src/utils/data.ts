@@ -1,5 +1,5 @@
 import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
-import { DEFAULT_SETTING, LIST_IDS, MANAGED_USER_API_ID, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
+import { DEFAULT_SETTING, isManagedUserApiId, LIST_IDS, MANAGED_USER_API_ID, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
 // import { readFile, writeFile, temporaryDirectoryPath, unlink } from '@/utils/fs'
@@ -530,34 +530,80 @@ const ensureUserApiListLoaded = async() => {
   if (!isUserApiListLoaded) await getUserApiList()
 }
 
-export const upsertManagedUserApi = async(script: string, manifest: { name: string, version: string }) => {
+export const upsertManagedUserApi = async(script: string, manifest: { name: string, version: string }, id: string = MANAGED_USER_API_ID) => {
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
   if (!result) throw new Error('无效的受管音源文件')
   await ensureUserApiListLoaded()
   const scriptInfo = matchInfo(result[0])
   const apiInfo: LX.UserApi.UserApiInfo = {
-    id: MANAGED_USER_API_ID,
+    id,
     ...scriptInfo,
     name: manifest.name || scriptInfo.name || 'VisonCube Music Source',
     version: manifest.version || scriptInfo.version,
     allowShowUpdateAlert: false,
   }
-  const index = userApis.findIndex(api => api.id == MANAGED_USER_API_ID)
+  const index = userApis.findIndex(api => api.id == id)
   if (index >= 0) userApis.splice(index, 1, apiInfo)
   else userApis.push(apiInfo)
   await saveDataMultiple([
     [userApiPrefix, userApis],
-    [`${userApiPrefix}${MANAGED_USER_API_ID}`, script],
+    [`${userApiPrefix}${id}`, script],
   ])
   return apiInfo
 }
 
-export const removeManagedUserApi = async() => {
+export const upsertManagedUserApis = async(entries: Array<{ id: string, script: string, manifest: { name: string, version: string } }>) => {
   await ensureUserApiListLoaded()
-  const index = userApis.findIndex(api => api.id == MANAGED_USER_API_ID)
+  const entryIds = new Set(entries.map(entry => entry.id))
+  const removedKeys: string[] = []
+  for (let index = userApis.length - 1; index >= 0; index--) {
+    const api = userApis[index]
+    if (!isManagedUserApiId(api.id) || entryIds.has(api.id)) continue
+    removedKeys.push(`${userApiPrefix}${api.id}`)
+    userApis.splice(index, 1)
+  }
+  const managedApis: LX.UserApi.UserApiInfo[] = []
+  for (const entry of entries) {
+    const result = /^\/\*[\S|\s]+?\*\//.exec(entry.script)
+    if (!result) throw new Error('无效的受管音源文件')
+    const scriptInfo = matchInfo(result[0])
+    const apiInfo: LX.UserApi.UserApiInfo = {
+      id: entry.id,
+      ...scriptInfo,
+      name: entry.manifest.name || scriptInfo.name || 'VisonCube Music Source',
+      version: entry.manifest.version || scriptInfo.version,
+      allowShowUpdateAlert: false,
+    }
+    const index = userApis.findIndex(api => api.id == entry.id)
+    if (index >= 0) userApis.splice(index, 1, apiInfo)
+    else managedApis.push(apiInfo)
+    await saveData(`${userApiPrefix}${entry.id}`, entry.script)
+  }
+  if (managedApis.length) userApis.push(...managedApis)
+  await saveData(userApiPrefix, userApis)
+  if (removedKeys.length) await removeDataMultiple(removedKeys)
+  return [...userApis]
+}
+
+export const removeManagedUserApi = async(id: string = MANAGED_USER_API_ID) => {
+  await ensureUserApiListLoaded()
+  const index = userApis.findIndex(api => api.id == id)
   if (index >= 0) userApis.splice(index, 1)
   await saveData(userApiPrefix, userApis)
-  await removeData(`${userApiPrefix}${MANAGED_USER_API_ID}`)
+  await removeData(`${userApiPrefix}${id}`)
+}
+
+export const removeManagedUserApis = async(ids?: string[]) => {
+  await ensureUserApiListLoaded()
+  const idsToRemove = new Set(ids ?? userApis.filter(api => isManagedUserApiId(api.id)).map(api => api.id))
+  const keys: string[] = []
+  userApis = userApis.filter(api => {
+    if (!idsToRemove.has(api.id)) return true
+    keys.push(`${userApiPrefix}${api.id}`)
+    return false
+  })
+  await saveData(userApiPrefix, userApis)
+  if (keys.length) await removeDataMultiple(keys)
 }
 
 const INFO_NAMES = {

@@ -207,7 +207,7 @@ export default {
     if (songIdMap.has(songmid)) return songIdMap.get(songmid)
     if (promises.has(songmid)) return (await promises.get(songmid)).songId
     const promise = getMusicInfo(songmid)
-    promises.set(songmid, promise)
+    promises.set(promise)
     const info = await promise
     songIdMap.set(songmid, info.songId)
     promises.delete(songmid)
@@ -267,7 +267,7 @@ export default {
         })
         return requestObj.promise.then(({ body }) => {
           // console.log(body)
-          if (body.code != this.successCode || body.req.code != this.successCode) return this.getLyric(mInfo, ++retryNum)
+          if (body.code != this.successCode || body.req.code != this.successCode) return this.getLyric(songId, ++retryNum)
           const data = body.req.data
           return this.parseLyric(data.lyric, data.trans, data.roma)
         })

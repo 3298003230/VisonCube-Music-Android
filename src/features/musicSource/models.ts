@@ -1,4 +1,5 @@
 export interface MusicSourceManifest {
+  source_mode?: 'link' | 'upload' | 'import'
   schema_version: number
   source_id: string
   name: string
@@ -8,6 +9,13 @@ export interface MusicSourceManifest {
   sha256: string
   max_size: number
   updated_at: string
+  order?: number
+  sources?: MusicSourceManifest[]
+}
+
+export interface ManagedSourceScript {
+  source_id: string
+  script: string
 }
 
 export type ManagedSourcePhase = 'idle' | 'updating' | 'ready' | 'error'

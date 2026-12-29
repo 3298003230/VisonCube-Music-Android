@@ -218,10 +218,10 @@ const QRC_KEY = Buffer.from([
   0x58, 0x43, 0x21, 0x40, 0x21, 0x40, 0x23, 0x29, 0x28, 0x4e, 0x48, 0x4c,
 ])
 
-const handleInflate = data => Promise.resolve(
+const handleInflate = (data) => new Promise((resolve, reject) => {
   // Z_SYNC_FLUSH：容忍尾部不完整的 zlib 流（对应原实现忽略 Z_BUF_ERROR 的行为）
-  inflate(data, { finishFlush: constants.Z_SYNC_FLUSH }),
-)
+  resolve(inflate(data, { finishFlush: constants.Z_SYNC_FLUSH }))
+})
 /**
  * 解密腾讯 QRC 歌词。
  * @param {string} hexData 服务端返回的十六进制字符串
