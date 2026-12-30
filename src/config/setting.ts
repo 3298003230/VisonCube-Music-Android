@@ -1,7 +1,7 @@
 import { storageDataPrefix, storageDataPrefixOld } from '@/config/constant'
 import defaultSetting from '@/config/defaultSetting'
 import { getData, removeData, saveData } from '@/plugins/storage'
-import migrateSetting from './migrateSetting'
+import { migrateOldSetting, migrateSetting } from './migrateSetting'
 import settingState from '@/store/setting/state'
 import { migrateMetaData, migrateListData } from './migrate'
 import { exitApp, tipDialog } from '@/utils/tools'
@@ -81,17 +81,19 @@ export const initSetting = async() => {
 
 
   // try migrate setting before v1
-  if (!setting) {
+  if (setting) {
+    setting = migrateSetting(setting)
+  } else {
     const config = await getData<{ setting?: any }>(storageDataPrefixOld.setting)
     if (config != null) {
-      setting = migrateSetting(config)
+      setting = migrateOldSetting(config)
       try {
         await migrateListData()
         await migrateMetaData()
       } catch (err: any) {
         void tipDialog({
           title: '数据迁移失败 (Failed to migrate data)',
-          message: `请截图并在 GitHub 反馈。为了防止数据丢失，应用将停止运行。错误信息：\n${(err.stack ?? err.message) as string}`,
+          message: `请截图并联系管理员反馈。为了防止数据丢失，应用将停止运行。错误信息：\n${(err.stack ?? err.message) as string}`,
           btnText: 'Exit',
           bgClose: false,
         }).then(() => {

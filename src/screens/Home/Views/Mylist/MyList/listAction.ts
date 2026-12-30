@@ -63,7 +63,7 @@ const exportList = async(listInfo: LX.List.MyListInfo, path: string) => {
     },
   }))
   try {
-    await handleSaveFile(`${path}/lx_list_part_${filterFileName(listInfo.name)}.lxmc`, data)
+    await handleSaveFile(`${path}/visoncube_music_list_part_${filterFileName(listInfo.name)}.lxmc`, data)
   } catch (error: any) {
     log.error(error.stack)
   }

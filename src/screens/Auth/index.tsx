@@ -169,7 +169,9 @@ export default ({ initialMode = 'login', onAuthenticated }: AuthScreenProps) => 
     ? '验证邮箱后即可使用 VisonCube Music'
     : mode === 'reset'
       ? '通过邮箱验证码设置新密码'
-      : '一个账号，连接你的 VisonCube 设备'
+      : mode === 'register'
+        ? '注册 VisonCube Music'
+        : '登录 VisonCube Music'
 
   return (
     <SafeAreaView style={{ ...styles.root, backgroundColor: theme['c-content-background'] }}>
@@ -177,11 +179,16 @@ export default ({ initialMode = 'login', onAuthenticated }: AuthScreenProps) => 
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             <View style={styles.brand}>
-              <View style={{ ...styles.brandMark, backgroundColor: theme['c-primary'] }}>
-                <Text size={28} color={theme['c-primary-light-1000']} style={{ fontWeight: '800' }}>V</Text>
+              <Text size={34} color={theme['c-font']} style={styles.wordmark}>
+                <Text size={34} color={theme['c-font']} style={styles.wordmarkMain}>Vison</Text>
+                <Text size={34} color={theme['c-primary']} style={styles.wordmarkAccent}>Cube</Text>
+              </Text>
+              <View style={styles.wordmarkSub}>
+                <View style={{ ...styles.wordmarkRule, backgroundColor: theme['c-primary-alpha-600'] }} />
+                <Text size={11} color={theme['c-font-label']} style={styles.wordmarkMusic}>MUSIC</Text>
+                <View style={{ ...styles.wordmarkRule, backgroundColor: theme['c-primary-alpha-600'] }} />
               </View>
-              <Text size={27} color={theme['c-font']} style={styles.title}>VisonCube Music</Text>
-              <Text size={14} color={theme['c-font-label']} style={styles.subtitle}>{subtitle}</Text>
+              <Text size={13} color={theme['c-font-label']} style={styles.subtitle}>{subtitle}</Text>
             </View>
             <Text size={22} color={theme['c-font']} style={{ ...styles.title, marginBottom: 18 }}>{title}</Text>
             <View style={styles.form}>

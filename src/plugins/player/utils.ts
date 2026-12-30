@@ -175,7 +175,7 @@ export interface NowPlayingTitles {
   lyric?: string
 }
 export const updateNowPlayingTitles = async(titles: NowPlayingTitles) => {
-  console.log('set playing titles', titles)
+  // console.log('set playing titles', titles)
   return TrackPlayer.updateNowPlayingTitles(titles)
 }
 
@@ -286,7 +286,6 @@ export const updateOptions = async(options = {
   // stopIcon: require('./stop-icon.png'),
   // previousIcon: require('./previous-icon.png'),
   // nextIcon: require('./next-icon.png'),
-  // icon: notificationIcon, // The notification icon
 }) => {
   return TrackPlayer.updateOptions(options)
 }
